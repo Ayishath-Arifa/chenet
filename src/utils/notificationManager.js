@@ -85,6 +85,7 @@ export async function triggerNativeNotification(title, options = {}) {
     icon: '/favicon.svg',
     badge: '/favicon.svg',
     tag: options.tag || 'plant-care',
+    renotify: true,
     silent: false,
     requireInteraction: false,
     data: {
@@ -95,7 +96,10 @@ export async function triggerNativeNotification(title, options = {}) {
 
   if ('serviceWorker' in navigator) {
     try {
-      const reg = await navigator.serviceWorker.ready;
+      const reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('SW_READY_TIMEOUT')), 2000))
+      ]);
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(title, defaultOptions);
         return true;

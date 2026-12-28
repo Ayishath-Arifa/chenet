@@ -933,6 +933,65 @@ export function createSchedulerEngine({
   }
 
   /**
+   * Emits a persistent in-app & browser/OS notification when a scheduled reminder fires,
+   * so users see alerts in their notification bar without having to open Gmail.
+   * Deduplicated by `email_job:<dedupe_key>` so retries never spam duplicate alerts.
+   */
+  function emitNotificationForEmailJob({
+    job,
+    title,
+    message,
+    notificationType = 'maintenance',
+    careActivity = 'custom',
+    nowDate = new Date(),
+    prefs = null
+  }) {
+    const activePrefs = prefs || getPreferences(job.user_id);
+    if (!activePrefs?.notifications_enabled) return null;
+
+    const tz = job.timezone || activePrefs.timezone || 'Asia/Kolkata';
+    if (isWithinQuietHours(nowDate, activePrefs.quiet_hours, tz)) return null;
+
+    const dedupeKey = `email_job:${job.dedupe_key}`;
+    if (state.notifications.some((n) => n.dedupe_key === dedupeKey)) {
+      return null;
+    }
+
+    const actionUrl =
+      job.plant_id && job.plant_id !== 'all'
+        ? `/?plant=${encodeURIComponent(job.plant_id)}`
+        : '/';
+
+    const notif = {
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      user_id: job.user_id,
+      plant_id: job.plant_id || 'all',
+      plant_name: job.plant_name || 'Your Plants',
+      title,
+      message,
+      notification_type: notificationType,
+      care_activity: careActivity,
+      scheduled_at: job.scheduled_at,
+      created_at: nowDate.toISOString(),
+      is_read: false,
+      status: 'sent',
+      action_url: actionUrl,
+      dedupe_key: dedupeKey
+    };
+
+    state.notifications.unshift(notif);
+    if (state.notifications.length > 1000) {
+      state.notifications = state.notifications.slice(0, 1000);
+    }
+    persistStore();
+    mirrorToSupabase('notifications', [notif]);
+    if (typeof onEvents === 'function') {
+      onEvents([notif]);
+    }
+    return notif;
+  }
+
+  /**
    * Background email scheduler tick.
    * Evaluates due scheduled email jobs & eligible retries without duplicate deliveries.
    */
@@ -1027,6 +1086,21 @@ export function createSchedulerEngine({
             continue;
           }
 
+          const pendingSummaryText = pendingTasks
+            .slice(0, 3)
+            .map((t) => `${t.plant_name} (${t.task_name})`)
+            .join(', ');
+          const extraCount = pendingTasks.length > 3 ? ` +${pendingTasks.length - 3} more` : '';
+          emitNotificationForEmailJob({
+            job,
+            title: `🌱 ${pendingTasks.length} Plant Care Task${pendingTasks.length === 1 ? '' : 's'} Pending`,
+            message: `${pendingSummaryText}${extraCount}`,
+            notificationType: 'maintenance',
+            careActivity: 'pending_summary',
+            nowDate,
+            prefs
+          });
+
           const dispatchRes = await dispatchEmailReminder(effectivePrefs, pendingTasks, {
             mode: 'auto_daily',
             subject: '🌱 Plant Care Reminder – Tasks Pending',
@@ -1082,6 +1156,16 @@ export function createSchedulerEngine({
             due_at: job.scheduled_at,
             scheduled_at: job.scheduled_at
           };
+
+          emitNotificationForEmailJob({
+            job,
+            title: `🌱 ${job.plant_name || 'Plant'} — ${job.custom_label}`,
+            message: `Scheduled reminder: ${job.custom_label}`,
+            notificationType: mapCareTypeToCategory(job.care_type),
+            careActivity: job.care_type || 'custom',
+            nowDate,
+            prefs
+          });
 
           const dispatchRes = await dispatchEmailReminder(effectivePrefs, customItem, {
             mode: 'custom',

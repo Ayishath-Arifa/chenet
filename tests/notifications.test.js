@@ -714,3 +714,57 @@ test('19. Failed email retries safely without creating duplicate deliveries once
     cleanupFile(storePath);
   }
 });
+
+test('20. Scheduled reminders emit exactly one in-app/browser notification event (no duplicates on retry)', async () => {
+  const storePath = createTempStorePath('notify-bar-emit');
+  const pushedEvents = [];
+  let attempt = 0;
+  try {
+    const engine = createSchedulerEngine({
+      storePath,
+      onEvents: (notifs) => pushedEvents.push(...notifs),
+      emailTransport: async () => {
+        attempt++;
+        if (attempt === 1) return { sent: false, error: 'Transient error' };
+        return { messageId: 'ok-2' };
+      }
+    });
+
+    engine.bindLoginEmail('bar@gmail.com', 'bar@gmail.com', 'Asia/Kolkata');
+    engine.createCustomEmailReminder(
+      'bar@gmail.com',
+      {
+        plantId: 'p-bar',
+        plantName: 'Monstera',
+        careType: 'water',
+        customLabel: 'Water Monstera',
+        timeInput: '10:00 AM'
+      },
+      new Date('2026-12-15T03:00:00.000Z') // 08:30 IST
+    );
+
+    // At 10:00 AM IST (04:30Z): email fails, notification bar event still fires once
+    const tick1 = await engine.processEmailReminders({
+      now: new Date('2026-12-15T04:30:00.000Z'),
+      targetUserId: 'bar@gmail.com',
+      retryDelayMs: 60000
+    });
+    assert.equal(tick1.failedCount, 1);
+    assert.equal(pushedEvents.length, 1);
+    assert.match(pushedEvents[0].title, /Monstera/);
+    assert.match(pushedEvents[0].title, /Water Monstera/);
+    assert.equal(pushedEvents[0].is_read, false);
+
+    // Retry succeeds -> must NOT emit a second notification bar alert
+    const tick2 = await engine.processEmailReminders({
+      now: new Date('2026-12-15T04:31:30.000Z'),
+      targetUserId: 'bar@gmail.com',
+      retryDelayMs: 60000
+    });
+    assert.equal(tick2.sentCount, 1);
+    assert.equal(pushedEvents.length, 1);
+    assert.equal(engine.getNotifications('bar@gmail.com').unreadCount, 1);
+  } finally {
+    cleanupFile(storePath);
+  }
+});
