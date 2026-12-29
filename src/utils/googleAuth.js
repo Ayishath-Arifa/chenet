@@ -8,7 +8,7 @@ const SESSION_STORAGE_KEY = 'chene_user_session_v1';
 const CLIENT_ID_STORAGE_KEY = 'chene_google_client_id';
 
 // Default Google Cloud OAuth2 Client ID
-export const DEFAULT_GOOGLE_CLIENT_ID = '126992896813-pqf3fq9sqqq3n798qcj8groiauik8t7p.apps.googleusercontent.com';
+export const DEFAULT_GOOGLE_CLIENT_ID = '681462096351-3ktjnalto1ushgfbjlb0ro3g72nm8r2r.apps.googleusercontent.com';
 
 export function getGoogleClientId() {
   return (
