@@ -26,10 +26,11 @@ export default async function handler(req, res) {
         apikey: supabaseKey,
         Authorization: `Bearer ${supabaseKey}`
       };
-      const [schedRes, prefRes, notifRes] = await Promise.all([
+      const [schedRes, prefRes, notifRes, emailRemRes] = await Promise.all([
         fetch(`${supabaseUrl.replace(/\/$/, '')}/rest/v1/reminder_schedules?is_active=eq.true`, { headers }),
         fetch(`${supabaseUrl.replace(/\/$/, '')}/rest/v1/notification_preferences`, { headers }),
-        fetch(`${supabaseUrl.replace(/\/$/, '')}/rest/v1/notifications?order=created_at.desc&limit=500`, { headers })
+        fetch(`${supabaseUrl.replace(/\/$/, '')}/rest/v1/notifications?order=created_at.desc&limit=500`, { headers }),
+        fetch(`${supabaseUrl.replace(/\/$/, '')}/rest/v1/email_reminders?status=in.(scheduled,failed)`, { headers }).catch(() => null)
       ]);
 
       const state = engine._getState();
@@ -49,13 +50,19 @@ export default async function handler(req, res) {
         const rows = await notifRes.json();
         if (Array.isArray(rows)) state.notifications = rows;
       }
+      if (emailRemRes && emailRemRes.ok) {
+        const rows = await emailRemRes.json();
+        if (Array.isArray(rows)) state.emailReminders = rows;
+      }
     }
 
     const result = engine.runDueScheduler();
+    const emailResult = await engine.processEmailReminders();
     return res.status(200).json({
       success: true,
       createdCount: result.created.length,
       skippedCount: result.skipped.length,
+      emailResult,
       meta: result.meta
     });
   } catch (err) {
